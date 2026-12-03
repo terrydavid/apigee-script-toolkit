@@ -357,4 +357,11 @@ test_control_plane_location_selects_the_regional_endpoint() {
   assert_contains "explicit URL wins" "$(curl_log)" "https://eu-apigee.googleapis.com/v1/organizations/org1/apis"
 }
 
+test_suite_ignores_local_configuration_in_the_checkout() {
+  [[ ! -e "$ROOT/config/apigee.env" ]] ||
+    fail "local config/apigee.env is visible to the toolkit under test"
+  assert_eq "only example profiles" "example-edge.env
+example-x.env" "$(ls "$ROOT/config/profiles")"
+}
+
 run_tests

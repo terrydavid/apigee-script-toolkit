@@ -66,7 +66,7 @@ test_script_creates_private_key_and_verifies() {
   export APIGEE_CONFIG_HOME="$T/cfg"
   run "$SAKEY" --yes
   assert_status "ok" 0
-  assert_eq "file mode" 600 "$(stat -c %a "$T/cfg/sa-key.json")"
+  assert_eq "file mode" 600 "$(stat -c '%a' "$T/cfg/sa-key.json" 2>/dev/null || stat -f '%Lp' "$T/cfg/sa-key.json")"
   assert_contains "create" "$(cat "$GLOG")" "iam service-accounts keys create $T/cfg/sa-key.json.new --iam-account=apigee-toolkit@proj1.iam.gserviceaccount.com"
   assert_contains "verified" "$OUT" "token ok"
   assert_not_contains "key text never printed" "$OUT$ERR" "private_key"
@@ -83,7 +83,8 @@ test_script_ignores_cloudsdk_core_account_when_verifying() {
 test_script_shows_gcloud_error_when_token_fails() {
   use_key_gcloud
   export APIGEE_CONFIG_HOME="$T/cfg" GCLOUD_KEY_WAIT=0 GCLOUD_KEY_TRIES=2
-  sed -i 's|echo "tok-key:|echo "ERROR: invalid_grant: key rejected" >\&2; exit 1; echo "tok-key:|' "$T/gbin/gcloud"
+  sed 's|echo "tok-key:|echo "ERROR: invalid_grant: key rejected" >\&2; exit 1; echo "tok-key:|' "$T/gbin/gcloud" >"$T/gcloud.new"
+  cat "$T/gcloud.new" >"$T/gbin/gcloud"
   run "$SAKEY" --yes
   assert_status "fails" 1
   assert_contains "reason shown" "$ERR$OUT" "invalid_grant: key rejected"

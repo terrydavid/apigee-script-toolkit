@@ -13,6 +13,15 @@ _apigee_aliases="proxies api apis sharedflows sf kvms keyvaluemap target-servers
 _apigee_global_opts="--platform --org --env --profile -n --dry-run -y --yes --debug --json-engine --version -h --help"
 _apigee_bundle_verbs="list revisions latest deployed stale export download import deploy undeploy delete delete-revision clean-revisions compare"
 
+# Fill COMPREPLY with one candidate per input line (bash 3.2 has no mapfile).
+_apigee_reply() {
+  local line
+  COMPREPLY=()
+  while IFS= read -r line; do
+    COMPREPLY+=("$line")
+  done
+}
+
 # canonical resource name for a typed resource/alias (empty if unknown)
 _apigee_canon() {
   case "$1" in
@@ -128,11 +137,11 @@ _apigee() {
 
   # values of global options
   case "$prev" in
-    --platform) mapfile -t COMPREPLY < <(compgen -W "x hybrid edge opdk" -- "$cur"); return 0 ;;
-    --json-engine) mapfile -t COMPREPLY < <(compgen -W "jq python" -- "$cur"); return 0 ;;
-    --profile) mapfile -t COMPREPLY < <(compgen -W "$(_apigee_profiles)" -- "$cur"); return 0 ;;
+    --platform) _apigee_reply < <(compgen -W "x hybrid edge opdk" -- "$cur"); return 0 ;;
+    --json-engine) _apigee_reply < <(compgen -W "jq python" -- "$cur"); return 0 ;;
+    --profile) _apigee_reply < <(compgen -W "$(_apigee_profiles)" -- "$cur"); return 0 ;;
     --org | --env | --service-account | --service-account-from | --kvm-format | --format | --keep) return 0 ;;
-    --out | --dir) mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return 0 ;;
+    --out | --dir) _apigee_reply < <(compgen -d -- "$cur"); return 0 ;;
   esac
 
   # locate resource and verb, skipping global options and their values
@@ -154,31 +163,31 @@ _apigee() {
 
   if [[ -z "$resource" ]]; then
     if [[ "$cur" == -* ]]; then
-      mapfile -t COMPREPLY < <(compgen -W "$_apigee_global_opts" -- "$cur")
+      _apigee_reply < <(compgen -W "$_apigee_global_opts" -- "$cur")
     else
-      mapfile -t COMPREPLY < <(compgen -W "$_apigee_resources $_apigee_aliases" -- "$cur")
+      _apigee_reply < <(compgen -W "$_apigee_resources $_apigee_aliases" -- "$cur")
     fi
     return 0
   fi
 
   if [[ -z "$verb" ]]; then
     if [[ "$cur" == -* ]]; then
-      mapfile -t COMPREPLY < <(compgen -W "$_apigee_global_opts" -- "$cur")
+      _apigee_reply < <(compgen -W "$_apigee_global_opts" -- "$cur")
     else
-      mapfile -t COMPREPLY < <(compgen -W "$(_apigee_verbs_for "$resource")" -- "$cur")
+      _apigee_reply < <(compgen -W "$(_apigee_verbs_for "$resource")" -- "$cur")
     fi
     return 0
   fi
 
   # after the verb
   if [[ "$resource" == profile && "$verb" == use && "$cur" != -* ]]; then
-    mapfile -t COMPREPLY < <(compgen -W "$(_apigee_profiles)" -- "$cur")
+    _apigee_reply < <(compgen -W "$(_apigee_profiles)" -- "$cur")
     return 0
   fi
   if [[ "$cur" == -* ]]; then
-    mapfile -t COMPREPLY < <(compgen -W "$(_apigee_verb_opts "$resource" "$verb") $_apigee_global_opts" -- "$cur")
+    _apigee_reply < <(compgen -W "$(_apigee_verb_opts "$resource" "$verb") $_apigee_global_opts" -- "$cur")
   else
-    mapfile -t COMPREPLY < <(compgen -f -- "$cur")
+    _apigee_reply < <(compgen -f -- "$cur")
   fi
   return 0
 }
