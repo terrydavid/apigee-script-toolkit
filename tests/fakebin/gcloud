@@ -17,6 +17,10 @@ case "$*" in
 p2
 }" ;;
   *)
+    if [[ -n "${FAKE_GCLOUD_EXISTS:-}" && "$*" == *"$FAKE_GCLOUD_EXISTS"* ]]; then
+      printf 'ERROR: (gcloud.kms) ALREADY_EXISTS: Resource already exists\n' >&2
+      exit 1
+    fi
     if [[ -n "${FAKE_GCLOUD_LOG:-}" ]]; then printf '%s\n' "$*" >>"$FAKE_GCLOUD_LOG"; exit 0; fi
     exit 1 ;;
 esac

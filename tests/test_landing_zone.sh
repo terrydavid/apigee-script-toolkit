@@ -151,4 +151,25 @@ test_billing_validation() {
   assert_status "unknown env type" 1
 }
 
+test_apply_continues_past_resources_that_already_exist() {
+  use_x
+  export FAKE_GCLOUD_LOG="$T/gcloud.log"
+  export APIGEE_WAIT_INTERVAL=0
+  export FAKE_GCLOUD_EXISTS="kms keyrings create apigee-runtime"
+  route POST '/organizations\?parent=projects/p1' 200 '{"name":"organizations/p1/operations/o1","done":false}'
+  route GET '/operations/o1$' 200 '{"name":"organizations/p1/operations/o1","done":true}'
+  run "$LZ" apply --yes --preset paid-psc "${BASE[@]}" --analytics-region us-central1
+  assert_status "apply" 0
+  assert_contains "says it exists" "$ERR" "already exists"
+  assert_contains "key still created" "$(cat "$FAKE_GCLOUD_LOG")" "kms keys create runtime-db"
+  assert_contains "org created" "$(curl_log)" "/organizations?parent=projects/p1"
+}
+
+test_apply_stops_on_other_gcloud_errors() {
+  use_x
+  run "$LZ" apply --yes --preset eval-psc "${BASE[@]}" --analytics-region us-central1
+  assert_status "gcloud failure stops apply" 1
+  assert_not_contains "no org call" "$(curl_log)" "/organizations?parent=projects/p1"
+}
+
 run_tests

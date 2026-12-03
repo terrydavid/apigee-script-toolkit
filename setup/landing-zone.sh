@@ -147,7 +147,7 @@ mkkey() { # location keyring key
 }
 
 NOTES=()
-[[ "$DRZ" == drz ]] && NOTES+=("APIGEE_CONTROL_PLANE_LOCATION=$CPLOC  (regional endpoint apigee.$CPLOC.rep.googleapis.com; the control plane location cannot be changed later)")
+[[ "$DRZ" == drz ]] && NOTES+=("APIGEE_CONTROL_PLANE_LOCATION=$CPLOC  (regional endpoint: data residency at rest uses https://$CPLOC-apigee.googleapis.com/v1, set it with APIGEE_X_API_URL; advanced data residency uses apigee.$CPLOC.rep.googleapis.com, the toolkit default; the control plane location cannot be changed later)")
 [[ "$DRZ" == drz && "$CPLOC" == eu* ]] && NOTES+=("EU data residency can require external (partner-managed) keys; create them first and adjust the key names below")
 
 # 1. APIs
@@ -271,6 +271,8 @@ if ((CMEK)); then
   PROJNUM="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)' 2>/dev/null || true)"
   [[ -n "$PROJNUM" ]] || printf 'warning: could not read the project number; KMS IAM bindings may need fixing\n' >&2
 fi
+ERRFILE="$(mktemp "${TMPDIR:-/tmp}/landing-zone.XXXXXX")"
+trap 'rm -f "$ERRFILE"' EXIT
 n=${#KIND[@]}
 for ((i = 0; i < n; i++)); do
   if [[ "${KIND[i]}" == g ]]; then
@@ -278,7 +280,18 @@ for ((i = 0; i < n; i++)); do
     line="${line//@SERVICE_ATTACHMENT@/$SA}"
     read -ra words <<<"$line"
     printf '+ gcloud %s\n' "$line" >&2
-    gcloud "${words[@]}"
+    # A resource left by an earlier, interrupted apply (KMS key rings cannot be
+    # deleted) is reused, so a failed apply can simply be run again.
+    if ! gcloud "${words[@]}" 2>"$ERRFILE"; then
+      if [[ "$line" == *" create "* ]] && grep -q ALREADY_EXISTS "$ERRFILE"; then
+        printf '  already exists, reusing it\n' >&2
+      else
+        cat "$ERRFILE" >&2
+        exit 1
+      fi
+    else
+      cat "$ERRFILE" >&2
+    fi
   else
     printf '+ apigee raw %s %s\n' "${ARG1[i]}" "${ARG2[i]}" >&2
     "$APIGEE" --yes raw "${ARG1[i]}" "${ARG2[i]}" --json "${ARG3[i]}" --wait >/dev/null
