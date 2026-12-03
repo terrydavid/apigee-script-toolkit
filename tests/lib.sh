@@ -28,6 +28,7 @@ CURRENT=""
 
 setup() {
   T="$(mktemp -d "$ORIG_TMPDIR/apigee-test.XXXXXX")"
+  T="$(CDPATH= cd "$T" >/dev/null && pwd)"
   export HOME="$T/home"
   mkdir -p "$HOME" "$T/tmp" "$T/resp"
   export XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cache" TMPDIR="$T/tmp"
