@@ -121,4 +121,34 @@ test_apply_runs_gcloud_and_calls_the_api() {
   assert_contains "env created" "$(curl_log)" "/organizations/p1/environments"
 }
 
+test_paid_psc_pay_as_you_go_plan() {
+  plan --preset paid-psc "${BASE[@]}" --analytics-region us-central1 --billing payg --env-type intermediate
+  assert_status "plan" 0
+  assert_contains "billing" "$OUT" '"billingType":"PAYG"'
+  assert_not_contains "not subscription" "$OUT" "SUBSCRIPTION"
+  assert_contains "env type" "$OUT" '"name":"dev","type":"INTERMEDIATE"'
+}
+
+test_subscription_environment_has_no_type() {
+  plan --preset paid-psc "${BASE[@]}" --analytics-region us-central1 --billing subscription
+  assert_status "plan" 0
+  assert_contains "billing" "$OUT" '"billingType":"SUBSCRIPTION"'
+  assert_contains "env without type" "$OUT" "'{\"name\":\"dev\"}'"
+}
+
+test_billing_validation() {
+  plan --preset paid-psc "${BASE[@]}" --analytics-region us-central1 --billing payg
+  assert_status "payg needs env type" 1
+  assert_contains "why env type" "$ERR" "--env-type"
+  plan --preset eval-psc "${BASE[@]}" --analytics-region us-central1 --billing payg --env-type base
+  assert_status "eval cannot be payg" 1
+  assert_contains "why eval" "$ERR" "evaluation"
+  plan --preset paid-psc "${BASE[@]}" --analytics-region us-central1 --env-type base
+  assert_status "env type needs payg" 1
+  plan --preset paid-psc "${BASE[@]}" --analytics-region us-central1 --billing monthly
+  assert_status "unknown billing" 1
+  plan --preset paid-psc "${BASE[@]}" --analytics-region us-central1 --billing payg --env-type huge
+  assert_status "unknown env type" 1
+}
+
 run_tests

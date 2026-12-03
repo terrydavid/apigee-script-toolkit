@@ -34,6 +34,9 @@ Options:
   --exposure none|external    PSC only: build an external HTTPS load balancer
   --envgroup NAME=HOSTNAME    create envgroup + environment of that name
   --env NAME                  environment when no envgroup (default dev)
+  --billing subscription|payg paid presets: billing type (default subscription)
+  --env-type base|intermediate|comprehensive
+                              payg only (required): Pay-as-you-go environment type
   --instance NAME             default instance-REGION
   --control-plane-location L  data residency, for example us or eu
   --consumer-data-region R    data residency consumer data region
@@ -53,6 +56,7 @@ esac
 
 PRESET="" PROJECT="" REGION="" ANALYTICS="" HOST="" NET="apigee-net" IPRANGE="" EXPOSURE="none"
 ENVGROUP="" ENVGROUP_HOST="" ENVNAME="dev" INSTANCE="" CPLOC="" CDREGION="" DRZ="" YES=""
+BILLING_OPT="" ENVTYPE=""
 while (($#)); do
   case "$1" in
     --preset) PRESET="${2:-}"; shift 2 ;;
@@ -65,6 +69,8 @@ while (($#)); do
     --exposure) EXPOSURE="${2:-}"; shift 2 ;;
     --envgroup) ENVGROUP="${2%%=*}"; ENVGROUP_HOST="${2#*=}"; [[ "$2" == *=* ]] || die "--envgroup needs NAME=HOSTNAME"; shift 2 ;;
     --env) ENVNAME="${2:-}"; shift 2 ;;
+    --billing) BILLING_OPT="${2:-}"; shift 2 ;;
+    --env-type) ENVTYPE="${2:-}"; shift 2 ;;
     --instance) INSTANCE="${2:-}"; shift 2 ;;
     --control-plane-location) CPLOC="${2:-}"; shift 2 ;;
     --consumer-data-region) CDREGION="${2:-}"; shift 2 ;;
@@ -89,6 +95,21 @@ case "$PRESET" in
   *) die "unknown preset '$PRESET'" ;;
 esac
 DRZ="${DRZ:-$DRZ_DEFAULT}"
+case "$BILLING_OPT" in
+  "") ;;
+  subscription | payg)
+    [[ "$BILLING" != EVALUATION ]] || die "--billing does not apply to evaluation presets"
+    [[ "$BILLING_OPT" == payg ]] && BILLING=PAYG
+    ;;
+  *) die "--billing must be subscription or payg" ;;
+esac
+case "$ENVTYPE" in
+  "") [[ "$BILLING" != PAYG ]] || die "Pay-as-you-go needs --env-type base, intermediate or comprehensive" ;;
+  base | intermediate | comprehensive)
+    [[ "$BILLING" == PAYG ]] || die "--env-type only applies with --billing payg"
+    ;;
+  *) die "--env-type must be base, intermediate or comprehensive" ;;
+esac
 
 # ---- validation
 for v in PROJECT REGION ANALYTICS HOST NET IPRANGE ENVGROUP ENVGROUP_HOST ENVNAME INSTANCE CPLOC CDREGION; do
@@ -191,7 +212,10 @@ INS+='}'
 api POST "/organizations/$PROJECT/instances" "$INS"
 
 # 6. environment, envgroup, attachments
-api POST "/organizations/$PROJECT/environments" '{"name":"'"$ENVNAME"'"}'
+ENV='{"name":"'"$ENVNAME"'"'
+[[ -n "$ENVTYPE" ]] && ENV+=',"type":"'"$(printf '%s' "$ENVTYPE" | tr '[:lower:]' '[:upper:]')"'"'
+ENV+='}'
+api POST "/organizations/$PROJECT/environments" "$ENV"
 api POST "/organizations/$PROJECT/instances/$INSTANCE/attachments" '{"environment":"'"$ENVNAME"'"}'
 if [[ -n "$ENVGROUP" ]]; then
   api POST "/organizations/$PROJECT/envgroups" '{"name":"'"$ENVGROUP"'","hostnames":["'"$ENVGROUP_HOST"'"]}'
