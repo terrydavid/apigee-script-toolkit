@@ -5,10 +5,23 @@
 # defines test_* functions and calls run_tests.
 
 TESTS_DIR="$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
-ROOT="$(CDPATH= cd "$TESTS_DIR/.." >/dev/null && pwd)"
-APIGEE="$ROOT/bin/apigee"
+CHECKOUT="$(CDPATH= cd "$TESTS_DIR/.." >/dev/null && pwd)"
 ORIG_PATH="$PATH"
 ORIG_TMPDIR="${TMPDIR:-/tmp}"
+
+# The toolkit under test is a copy of the checkout without its local, git-ignored
+# configuration (config/apigee.env and personal profiles), which the toolkit
+# would otherwise load as defaults and so change what the tests see.
+ROOT="$(mktemp -d "$ORIG_TMPDIR/apigee-toolkit.XXXXXX")"
+ROOT="$(CDPATH= cd "$ROOT" >/dev/null && pwd)"
+trap 'rm -rf "$ROOT"' EXIT
+for __item in "$CHECKOUT"/*; do
+  cp -R "$__item" "$ROOT/"
+done
+unset __item
+rm -f "$ROOT/config/apigee.env"
+find "$ROOT/config/profiles" -name '*.env' ! -name 'example-*.env' -exec rm -f {} +
+APIGEE="$ROOT/bin/apigee"
 PASSED=0
 FAILED=0
 CURRENT=""
