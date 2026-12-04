@@ -9,7 +9,7 @@
 #   setup/galb.sh plan  --hostname H --project P
 #   setup/galb.sh apply --hostname H --project P --yes
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APIGEE="${APIGEE_BIN:-$ROOT/bin/apigee}"
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -84,6 +84,8 @@ for v in PROJECT REGION HOSTNAME INSTANCE SA NETWORK SUBNET PREFIX IP_NAME CERT_
 done
 
 # ---- auto-discovery
+# The toolkit reads these env vars to find the management API.
+export APIGEE_PLATFORM=x APIGEE_ORG="$PROJECT"
 if [[ -z "$SA" || -z "$REGION" ]]; then
   if [[ -z "$INSTANCE" ]]; then
     # Discover the first instance
