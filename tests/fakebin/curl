@@ -7,7 +7,7 @@
 
 log="${FAKE_CURL_LOG:?FAKE_CURL_LOG not set}"
 routes="${FAKE_CURL_ROUTES:-/dev/null}"
-method=GET out="" wfmt="" url="" data="" have_data=0 form=""
+method=GET out="" wfmt="" url="" data="" have_data=0 form="" trace_file=""
 cfgs=()
 headers=()
 argv="$*"
@@ -22,6 +22,7 @@ while (($#)); do
     --config | -K) cfgs+=("$2"); shift 2 ;;
     -H) headers+=("$2"); shift 2 ;;
     --data-binary | --data | -d) data="$2"; have_data=1; shift 2 ;;
+    --trace-ascii) trace_file="$2"; shift 2 ;;
     -F) form="${form:+$form
 }$2"; shift 2 ;;
     http://* | https://*) url="$1"; shift ;;
@@ -65,6 +66,33 @@ fi
 if [[ -n "$wfmt" ]]; then
   printf '%s' "${wfmt//%\{http_code\}/$code}"
 fi
+if [[ -n "$trace_file" ]]; then
+  {
+    local_resp=""
+    if [[ -n "$resp" ]]; then local_resp="$(cat "$resp")"; else local_resp="{}"; fi
+    printf '=> Send header, 0 bytes (0x0)\n'
+    printf '0000: %s %s HTTP/2\r\n' "$method" "$url"
+    for h in ${headers[@]+"${headers[@]}"}; do
+      printf '0000: %s\r\n' "$h"
+    done
+    for c in ${cfgs[@]+"${cfgs[@]}"}; do
+      while IFS= read -r line; do
+        line="${line#header = }"
+        line="${line#\"}"
+        line="${line%\"}"
+        [[ -n "$line" ]] && printf '0000: %s\r\n' "$line"
+      done <"$c"
+    done
+    printf '0000: \r\n'
+    printf '<= Recv header, 0 bytes (0x0)\n'
+    printf '0000: HTTP/2 %s\r\n' "$code"
+    printf '<= Recv header, 0 bytes (0x0)\n'
+    printf '0000: content-type: application/json\r\n'
+    printf '<= Recv data, 0 bytes (0x0)\n'
+    printf '0000: %s\n' "$local_resp"
+  } >"$trace_file"
+fi
+
 if ((code >= 400)); then
   exit 22
 fi

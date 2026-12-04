@@ -25,12 +25,15 @@ skipped unless --write-files DIR is given; they then write under DIR (mode 700, 
 (with --show-credentials) app keys and secrets are secrets: keep DIR private.
 """
 import argparse
+import glob
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -121,12 +124,108 @@ def first_error(err):
     return ""
 
 
+def _strip_offset(line):
+    """Strip the hex-offset prefix (e.g. '0000: ') from a trace data line."""
+    m = re.match(r"^[0-9a-fA-F]+: ", line)
+    return line[m.end():] if m else line
+
+
+def parse_trace_file(path):
+    """Parse a single curl --trace-ascii file into structured HTTP details."""
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return None
+
+    section = None  # 'send_header', 'recv_header', 'recv_data', or None
+    request_lines = []
+    response_headers = []
+    response_body_parts = []
+
+    for line in text.splitlines():
+        if line.startswith("== Info:") or line.startswith("=> Send SSL") or line.startswith("<= Recv SSL"):
+            section = None
+            continue
+        if line.startswith("=> Send header"):
+            section = "send_header"
+            continue
+        if line.startswith("<= Recv header"):
+            section = "recv_header"
+            continue
+        if line.startswith("=> Send data"):
+            section = None
+            continue
+        if line.startswith("<= Recv data"):
+            section = "recv_data"
+            continue
+        if line.startswith("=> ") or line.startswith("<= "):
+            section = None
+            continue
+
+        content = _strip_offset(line).rstrip("\r\n")
+        if section == "send_header":
+            if content:
+                request_lines.append(content)
+        elif section == "recv_header":
+            if content:
+                response_headers.append(content)
+        elif section == "recv_data":
+            response_body_parts.append(_strip_offset(line).rstrip("\n"))
+
+    url = ""
+    method = ""
+    req_headers = {}
+    if request_lines:
+        first = request_lines[0]
+        parts = first.split(" ", 2)
+        if len(parts) >= 2:
+            method = parts[0]
+            url = parts[1]
+        for h in request_lines[1:]:
+            if ": " in h:
+                k, v = h.split(": ", 1)
+                req_headers[k] = re.sub(
+                    r"Bearer [A-Za-z0-9._~+/=-]+", "Bearer <redacted>", v)
+
+    http_status = ""
+    resp_headers = {}
+    for h in response_headers:
+        if h.startswith("HTTP/"):
+            parts = h.split(" ", 2)
+            http_status = parts[1] if len(parts) >= 2 else h
+        elif ": " in h:
+            k, v = h.split(": ", 1)
+            resp_headers[k] = v
+
+    body = "".join(response_body_parts)
+
+    return {
+        "method": method, "url": url,
+        "request_headers": req_headers,
+        "http_status": http_status,
+        "response_headers": resp_headers,
+        "response_body": body,
+    }
+
+
+def parse_traces(trace_dir):
+    """Parse all trace files in a directory, returning a list of request details."""
+    results = []
+    for path in sorted(glob.glob(os.path.join(trace_dir, "*.trace"))):
+        entry = parse_trace_file(path)
+        if entry:
+            results.append(entry)
+    return results
+
+
 class Runner:
     def __init__(self, args):
         self.args = args
         self.rows = []
         self.legacy = load_legacy_map()
         self.mask = {}
+        self.trace_base = tempfile.mkdtemp(prefix="apigee-trace-")
+        self._trace_seq = 0
         env = dict(os.environ)
         env.pop("CDPATH", None)
         env["APIGEE_YES"] = ""  # never auto-confirm anything
@@ -145,12 +244,17 @@ class Runner:
         return self.mask[key]
 
     def exec(self, argv, timeout=None):
+        self._trace_seq += 1
+        trace_dir = os.path.join(self.trace_base, str(self._trace_seq))
+        os.makedirs(trace_dir, mode=0o700)
+        env = dict(self.env)
+        env["APIGEE_TRACE_DIR"] = trace_dir
         t0 = time.monotonic()
         timed_out = False
         try:
             p = subprocess.run(
                 self.base + argv, stdin=subprocess.DEVNULL, capture_output=True,
-                text=True, env=self.env, timeout=timeout or self.args.timeout)
+                text=True, env=env, timeout=timeout or self.args.timeout)
             rc, out, err = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired as e:
             rc, out, err, timed_out = 124, (e.stdout or ""), (e.stderr or ""), True
@@ -159,9 +263,11 @@ class Runner:
             if isinstance(err, bytes):
                 err = err.decode("utf-8", "replace")
         ms = int((time.monotonic() - t0) * 1000)
-        return rc, out, err, ms, timed_out
+        traces = parse_traces(trace_dir)
+        shutil.rmtree(trace_dir, ignore_errors=True)
+        return rc, out, err, ms, timed_out, traces
 
-    def record(self, res, verb, argv, shown_args, rc, out, err, ms, timed_out, note=""):
+    def record(self, res, verb, argv, shown_args, rc, out, err, ms, timed_out, traces=None, note=""):
         cat = classify(rc, err, timed_out)
         lines = len([l for l in out.splitlines() if l.strip()])
         self.rows.append({
@@ -172,14 +278,15 @@ class Runner:
             "category": cat, "exit": rc, "ms": ms,
             "bytes": len(out.encode("utf-8")), "lines": lines,
             "error": first_error(err) if rc else "", "note": note,
+            "trace": traces or [],
         })
         return out
 
     def run(self, res, verb, args=(), mask=None, note=""):
         argv = [res, verb] + list(args)
         shown = [self.show(a, mask[i]) if mask and mask[i] else a for i, a in enumerate(args)]
-        rc, out, err, ms, to = self.exec(argv)
-        return self.record(res, verb, argv, shown, rc, out, err, ms, to, note), rc
+        rc, out, err, ms, to, traces = self.exec(argv)
+        return self.record(res, verb, argv, shown, rc, out, err, ms, to, traces, note), rc
 
     def skip(self, res, verb, args, why):
         self.rows.append({
@@ -263,6 +370,7 @@ def sweep(args):
     written = write_files(args, r) if args.write_files else None
 
     xchecks = gcloud_crosscheck(args, r) if (args.gcloud and not edge) else []
+    shutil.rmtree(r.trace_base, ignore_errors=True)
     result = {
         "org": args.org, "env": args.env, "platform": args.platform, "sample": n,
         "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -282,14 +390,14 @@ def write_files(args, r):
     long = args.timeout * 10
 
     def run(res, verb, argv, timeout=None):
-        rc, out, err, ms, to = r.exec([res, verb] + argv, timeout=timeout or long)
-        r.record(res, verb, argv, argv, rc, out, err, ms, to, note="writes files")
+        rc, out, err, ms, to, traces = r.exec([res, verb] + argv, timeout=timeout or long)
+        r.record(res, verb, argv, argv, rc, out, err, ms, to, traces, note="writes files")
         return out
 
     run("kvm", "export", ["--scope", "env", "--out", os.path.join(base, "kvms-env")])
     run("kvm", "export", ["--scope", "org", "--out", os.path.join(base, "kvms-org")])
     for res in ("proxy", "sharedflow"):
-        _rc, listing, _e, _ms, _to = r.exec([res, "list"])
+        _rc, listing, _e, _ms, _to, _tr = r.exec([res, "list"])
         for name in r.names(listing):
             sub = "proxies" if res == "proxy" else "sharedflows"
             os.makedirs(os.path.join(base, sub), mode=0o700, exist_ok=True)
@@ -334,7 +442,7 @@ def gcloud_crosscheck(args, r):
     ]
     out = []
     for label, tool_argv, g_argv, fmt in checks:
-        rc, tool_out, _, _, _ = r.exec(tool_argv)
+        rc, tool_out, _, _, _, _ = r.exec(tool_argv)
         gcmd = ["gcloud", "apigee"] + g_argv + ["--organization", args.org, "--format", fmt]
         try:
             p = subprocess.run(gcmd, capture_output=True, text=True, timeout=args.timeout,
@@ -468,6 +576,67 @@ def render(result):
     return "\n".join(L) + "\n"
 
 
+def render_trace_report(result, body_limit=256):
+    """Generate a detailed HTTP trace report with per-command request/response details."""
+    rows = result["rows"]
+    L = []
+    L.append("# HTTP Trace Report: %s / %s (%s)\n" % (
+        result["org"], result.get("env") or "-", result["platform"]))
+    L.append("Started %s\n" % result["started"])
+    L.append("> **Security note**: response bodies may contain secrets (KVM values, app keys).")
+    L.append("> Keep this file private and do not commit it to version control.\n")
+
+    for i, row in enumerate(rows, 1):
+        traces = row.get("trace", [])
+        L.append("---\n")
+        L.append("## %d. %s\n" % (i, row["command"]))
+        L.append("- **Result**: %s" % row["status"])
+        L.append("- **Latency**: %s ms" % row["ms"])
+        L.append("- **Exit code**: %s" % row["exit"])
+        if row.get("error"):
+            L.append("- **Error**: %s" % row["error"])
+        L.append("")
+
+        if not traces:
+            if row["status"] == "SKIP":
+                L.append("*Skipped — %s*\n" % (row.get("note") or ""))
+            else:
+                L.append("*No HTTP trace captured*\n")
+            continue
+
+        for j, t in enumerate(traces):
+            if len(traces) > 1:
+                L.append("### Request %d\n" % (j + 1))
+            L.append("**%s %s** → HTTP %s\n" % (t["method"], t["url"], t["http_status"]))
+
+            if t["request_headers"]:
+                L.append("#### Request Headers\n")
+                L.append("| Header | Value |")
+                L.append("|--------|-------|")
+                for k, v in t["request_headers"].items():
+                    L.append("| %s | %s |" % (k, v.replace("|", "\\|")))
+                L.append("")
+
+            if t["response_headers"]:
+                L.append("#### Response Headers\n")
+                L.append("| Header | Value |")
+                L.append("|--------|-------|")
+                for k, v in t["response_headers"].items():
+                    L.append("| %s | %s |" % (k, v.replace("|", "\\|")))
+                L.append("")
+
+            body = t.get("response_body", "")
+            if body:
+                truncated = body_limit > 0 and len(body) > body_limit
+                shown = body[:body_limit] if body_limit > 0 else body
+                L.append("#### Response Body%s\n" % (" (truncated to %d bytes)" % body_limit if truncated else ""))
+                L.append("```")
+                L.append(shown)
+                L.append("```\n")
+
+    return "\n".join(L) + "\n"
+
+
 # --------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -485,14 +654,24 @@ def main():
             p.add_argument("--write-files", metavar="DIR", help="also run the commands that write files (kvm export, proxy/sharedflow download, env export) into DIR")
             p.add_argument("--show-credentials", action="store_true", help="with --write-files: include app consumer keys and secrets in the env export")
             p.add_argument("--no-redact", action="store_true", help="show developer emails and app ids")
+            p.add_argument("--trace-body-limit", type=int, default=256, metavar="N",
+                           help="max bytes of response body in the trace report (default 256; 0 for unlimited)")
+            p.add_argument("--trace-full-body", action="store_true",
+                           help="include full response bodies in the trace report (no truncation)")
     args = ap.parse_args()
     os.makedirs(args.out, mode=0o700, exist_ok=True)
     res_path = os.path.join(args.out, "results.json")
     if args.cmd == "run":
         result = sweep(args)
+        safe = dict(result)
+        safe["rows"] = []
+        for row in result["rows"]:
+            r = dict(row)
+            r["trace"] = [{k: v for k, v in t.items() if k != "response_body"} for t in r.get("trace", [])]
+            safe["rows"].append(r)
         fd = os.open(res_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
-            json.dump(result, f, indent=2)
+            json.dump(safe, f, indent=2)
     else:
         result = json.load(open(res_path))
         legacy = load_legacy_map()
@@ -503,8 +682,14 @@ def main():
     fd = os.open(rp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(report)
+    body_limit = 0 if getattr(args, "trace_full_body", False) else getattr(args, "trace_body_limit", 256)
+    trace_report = render_trace_report(result, body_limit=body_limit)
+    tp = os.path.join(args.out, "trace_report.md")
+    fd = os.open(tp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(trace_report)
     sys.stdout.write(report)
-    sys.stdout.write("\nSaved: %s and %s\n" % (res_path, rp))
+    sys.stdout.write("\nSaved: %s, %s and %s\n" % (res_path, rp, tp))
     failed = [x for x in result["rows"] if x["status"] == "FAIL"]
     return 1 if failed else 0
 

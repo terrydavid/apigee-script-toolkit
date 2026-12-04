@@ -625,6 +625,12 @@ apigee_request() {
     args+=(-H "Content-Type: ${ctype:-application/octet-stream}" --data-binary "")
   fi
 
+  if [[ -n "${APIGEE_TRACE_DIR:-}" ]]; then
+    local _tn=0
+    while [[ -e "$APIGEE_TRACE_DIR/$_tn.trace" ]]; do _tn=$((_tn + 1)); done
+    args+=(--trace-ascii "$APIGEE_TRACE_DIR/$_tn.trace")
+  fi
+
   apigee_debug "$method $url"
   local code rc=0
   code="$(curl "${args[@]}" "$url")" || rc=$?

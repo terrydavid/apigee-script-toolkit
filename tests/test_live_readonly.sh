@@ -67,8 +67,9 @@ test_no_command_output_is_saved_and_developer_is_masked() {
   use_x
   sweep_routes
   sweep
-  assert_eq "only two files" "report.md
-results.json" "$(ls "$T/live" | sort)"
+  assert_eq "only three files" "report.md
+results.json
+trace_report.md" "$(ls "$T/live" | sort)"
   assert_not_contains "email not in results" "$(cat "$T/live/results.json")" "secret.dev@example.com"
   assert_not_contains "email not in report" "$OUT" "secret.dev@example.com"
   assert_not_contains "app id not in report" "$OUT" "app-id-123"
@@ -152,6 +153,25 @@ test_default_sweep_writes_no_files() {
   sweep_routes
   sweep
   assert_eq "no dump" "no" "$([[ -e $T/dump ]] && echo yes || echo no)"
+}
+
+test_trace_report_captures_http_details() {
+  use_x
+  sweep_routes
+  sweep
+  assert_status "sweep" 0
+  local trace
+  trace="$(cat "$T/live/trace_report.md")"
+  assert_contains "has title" "$trace" "HTTP Trace Report"
+  assert_contains "has url" "$trace" "/organizations/org1"
+  assert_contains "response header" "$trace" "content-type"
+  assert_contains "response body" "$trace" '{"name":"org1"}'
+  assert_not_contains "token redacted" "$trace" "fake-x-token"
+  assert_contains "redacted marker" "$trace" "Bearer <redacted>"
+  local trace_json
+  trace_json="$(jq '[.rows[] | select(.trace | length > 0)] | length' "$T/live/results.json")"
+  [[ "$trace_json" -gt 0 ]] || fail "trace data in results.json" "expected trace entries, got $trace_json"
+  assert_eq "trace report private" "600" "$(stat -c '%a' "$T/live/trace_report.md" 2>/dev/null || stat -f '%Lp' "$T/live/trace_report.md")"
 }
 
 run_tests
