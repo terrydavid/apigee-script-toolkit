@@ -141,7 +141,8 @@ tries=12
 for ((i = 1; i <= tries; i++)); do
   tok="$(gcloud auth print-access-token --impersonate-service-account="$sa" 2>"$errf")"
   if [[ -n "$tok" ]]; then
-    got="$(curl -s "https://oauth2.googleapis.com/tokeninfo?access_token=$tok" \
+    # POST the token as form data: in a URL it would show in `ps`, traces and proxy logs.
+    got="$(printf 'access_token=%s' "$tok" | curl -s -d @- https://oauth2.googleapis.com/tokeninfo \
       | python3 -c 'import sys,json
 try: print(json.load(sys.stdin).get("email",""))
 except Exception: print("")')"

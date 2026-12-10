@@ -67,7 +67,8 @@ try: print(json.load(sys.stdin).get(sys.argv[1],""))
 except Exception: print("")' "$1"
 }
 
-tokeninfo() { curl -s "https://oauth2.googleapis.com/tokeninfo?access_token=$1"; }
+# POST the token as form data: in a URL it would show in `ps`, traces and proxy logs.
+tokeninfo() { printf 'access_token=%s' "$1" | curl -s -d @- https://oauth2.googleapis.com/tokeninfo; }
 
 # 1. Token requested for the account by name.
 tok="$(gcloud auth print-access-token --account="$account" 2>/dev/null)"
