@@ -5,7 +5,7 @@
 #   setup/landing-zone.sh plan  --preset NAME --project P --region R [options]
 #   setup/landing-zone.sh apply --preset NAME ... --yes
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APIGEE="${APIGEE_BIN:-$ROOT/bin/apigee}"
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
