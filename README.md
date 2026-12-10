@@ -390,6 +390,10 @@ and bundle revision handling.
 
 Linting: `shellcheck bin/* lib/*.sh libexec/*.sh setup/*.sh tests/*.sh tests/fakebin/*`.
 
+CI (`.github/workflows/ci.yml`) runs the suite on Ubuntu and on macOS (stock
+bash 3.2) for every pull request and push to `master`, plus shellcheck at
+error severity.
+
 ### Live check (manual, read-only)
 
 `tests/live_check.sh` smoke-tests one proxy against a real Apigee X org. It is
