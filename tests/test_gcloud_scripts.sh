@@ -35,7 +35,7 @@ FAKE
   : >"$T/gcfg/access_tokens.db"
 }
 
-tokeninfo_for() { route GET "access_token=$1\$" 200 "{\"email\":\"$2\",\"expires_in\":\"3500\"}"; }
+tokeninfo_for() { route POST "tokeninfo\\?access_token=$1\$" 200 "{\"email\":\"$2\",\"expires_in\":\"3500\"}"; }
 
 test_login_resets_prints_url_and_checks() {
   use_script_gcloud
@@ -50,6 +50,8 @@ test_login_resets_prints_url_and_checks() {
   assert_contains "named-account check" "$OUT" "--account=me@example.com gives a token for me@example.com"
   assert_contains "default check" "$OUT" "default token is for me@example.com"
   assert_contains "done" "$OUT" "All checks passed"
+  assert_not_contains "token kept out of the URL" "$(grep '^===' "$FAKE_CURL_LOG")" "access_token"
+  assert_contains "token sent in the body" "$(cat "$FAKE_CURL_LOG")" "body: access_token=tok-me@example.com"
 }
 
 test_login_fails_when_token_is_for_another_account() {
@@ -102,6 +104,7 @@ test_impersonate_sets_everything_and_verifies() {
   assert_contains "user" "$g" "--member user:me@example.com"
   assert_eq "config set" "apigee-toolkit@proj1.iam.gserviceaccount.com" "$(cat "$GIMP")"
   assert_contains "verified" "$OUT" "token belongs to apigee-toolkit@proj1.iam.gserviceaccount.com"
+  assert_not_contains "token kept out of the URL" "$(grep '^===' "$FAKE_CURL_LOG")" "access_token"
 }
 
 test_impersonate_no_config_leaves_gcloud_alone() {

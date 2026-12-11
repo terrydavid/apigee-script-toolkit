@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS runs the suite under its stock bash 3.2.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tool versions
+        run: |
+          bash --version | head -n 1
+          jq --version
+          python3 --version
+      - name: Run the offline test suite (jq and python3 JSON engines)
+        run: bash tests/run.sh
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: shellcheck (errors only; see .shellcheckrc)
+        run: |
+          shellcheck --version
+          shellcheck -S error bin/apigee bin/apigee-env lib/*.sh libexec/*.sh \
+            setup/*.sh completions/apigee.bash tests/*.sh tests/fakebin/*

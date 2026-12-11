@@ -3,6 +3,7 @@
 # Fake curl used by the tests (put tests/fakebin first on PATH).
 # Records every request in $FAKE_CURL_LOG and answers from $FAKE_CURL_ROUTES:
 #   METHOD URL_REGEX HTTP_CODE RESPONSE_FILE      (first match wins)
+# URL_REGEX is tried against the URL and, when a body is sent, "URL?BODY".
 # Unmatched requests get HTTP 200 with body {}.
 
 log="${FAKE_CURL_LOG:?FAKE_CURL_LOG not set}"
@@ -29,6 +30,20 @@ while (($#)); do
   esac
 done
 
+# Like real curl, a body without -X means POST.
+((have_data)) && [[ "$argv" != *"-X "* ]] && method=POST
+
+# Read the body once (it may come from stdin with -d @-).
+body=""
+if ((have_data)); then
+  if [[ "$data" == @* ]]; then body="$(cat -- "${data#@}")"; else body="$data"; fi
+fi
+# Routes match the URL, or "URL?BODY" when a body was sent (so a POST
+# form can be routed on its fields).
+match="$url"
+((have_data)) && match="$url
+$url?$body"
+
 {
   printf '=== %s %s\n' "$method" "$url"
   printf 'argv: %s\n' "$argv"
@@ -36,13 +51,7 @@ done
   for c in ${cfgs[@]+"${cfgs[@]}"}; do
     while IFS= read -r line; do printf 'config: %s\n' "$line"; done <"$c"
   done
-  if ((have_data)); then
-    if [[ "$data" == @* ]]; then
-      printf 'body: %s\n' "$(cat "${data#@}")"
-    else
-      printf 'body: %s\n' "$data"
-    fi
-  fi
+  ((have_data)) && printf 'body: %s\n' "$body"
   [[ -n "$form" ]] && printf 'form: %b\n' "$form"
 } >>"$log"
 
@@ -50,7 +59,7 @@ code=200
 resp=""
 while read -r r_method r_re r_code r_file; do
   [[ -z "$r_method" ]] && continue
-  if [[ "$r_method" == "$method" || "$r_method" == "*" ]] && printf '%s' "$url" | grep -E -- "$r_re" >/dev/null; then
+  if [[ "$r_method" == "$method" || "$r_method" == "*" ]] && printf '%s\n' "$match" | grep -E -- "$r_re" >/dev/null; then
     code="$r_code"
     resp="$r_file"
     break

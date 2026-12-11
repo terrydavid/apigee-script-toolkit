@@ -24,9 +24,12 @@ s.serve_forever()
 PY
   python3 "$T/server.py" "$1" >"$T/port" &
   SERVER_PID=$!
+  # The port is printed once the socket is listening. A cold python3 start can
+  # take several seconds on CI runners (macOS), so wait up to 30s.
   local i
-  for i in 1 2 3 4 5 6 7 8 9 10 20 20; do [[ -s "$T/port" ]] && break; sleep 0.2; done
+  for ((i = 0; i < 300; i++)); do [[ -s "$T/port" ]] && break; sleep 0.1; done
   PORT="$(cat "$T/port")"
+  [[ -n "$PORT" ]] || { echo "fake API server did not start within 30s" >&2; exit 1; }
 }
 stop_api() { kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; }
 
