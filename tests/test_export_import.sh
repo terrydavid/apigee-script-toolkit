@@ -419,4 +419,34 @@ test_env_import_copies_each_service_account_from_another_env() {
   assert_not_contains "the default is overridden" "$p" "ignored"
 }
 
+test_env_import_uses_profile_sa_as_needed_and_sa_from_overrides_profile() {
+  use_x
+  command -v zip >/dev/null || return 0
+  export APIGEE_SERVICE_ACCOUNT=profile-sa@proj.iam.gserviceaccount.com
+  make_export "$APP_JSON"
+  mkdir -p "$T/b_log/sharedflowbundle/policies" "$T/b_plain/sharedflowbundle/policies" "$T/in/sharedflows"
+  printf '<MessageLogging name="ML"><CloudLogging/></MessageLogging>\n' >"$T/b_log/sharedflowbundle/policies/ml.xml"
+  printf '<AssignMessage name="AM"/>\n' >"$T/b_plain/sharedflowbundle/policies/am.xml"
+  (cd "$T/b_log" && zip -qr "$T/in/sharedflows/s_log-rev1.zip" sharedflowbundle)
+  (cd "$T/b_plain" && zip -qr "$T/in/sharedflows/s_plain-rev1.zip" sharedflowbundle)
+
+  route GET "$ORGP/environments/test/sharedflows/s_log/deployments\$" 404 '{}'
+  route GET "$ORGP/environments/test/sharedflows/s_plain/deployments\$" 404 '{}'
+  route POST "$ORGP/sharedflows\?action=import" 200 '{"revision":"2"}'
+  run "$APIGEE" --yes env import "$T/in" --deploy --no-targetservers --no-kvms --no-developers --no-products --no-apps
+  assert_status "as-needed import" 0
+  local p; p="$(posts)"
+  assert_contains "s_log gets profile sa" "$p" "sharedflows/s_log/revisions/2/deployments?override=true&serviceAccount=profile-sa%40proj.iam.gserviceaccount.com"
+  assert_contains "s_plain deployed" "$p" "sharedflows/s_plain/revisions/2/deployments?override=true"
+  assert_not_contains "s_plain omits sa" "$p" "sharedflows/s_plain/revisions/2/deployments?override=true&serviceAccount"
+
+  : >"$FAKE_CURL_LOG"
+  route GET "$ORGP/environments/dev/sharedflows/s_log/revisions/1/deployments\$" 200 '{"state":"READY"}'
+  route GET "$ORGP/environments/dev/sharedflows/s_plain/revisions/1/deployments\$" 200 '{"state":"READY"}'
+  run "$APIGEE" --yes env import "$T/in" --deploy --existing-revisions --service-account-from dev --no-targetservers --no-kvms --no-developers --no-products --no-apps
+  assert_status "sa-from suppresses profile fallback" 0
+  p="$(posts)"
+  assert_not_contains "sa-from=dev had no sa so none attached" "$p" "serviceAccount="
+}
+
 run_tests

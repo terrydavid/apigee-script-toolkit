@@ -4,7 +4,7 @@
 # Both resources share one implementation; $1 of every function is the
 # resource label ("proxy" or "sharedflow").
 
-BUNDLE_VERBS="list revisions latest deployed stale export download import deploy undeploy delete delete-revision clean-revisions compare"
+BUNDLE_VERBS="list revisions latest deployed stale export download import deploy push undeploy delete delete-revision clean-revisions compare"
 
 # shellcheck disable=SC2086
 proxy_verbs() { printf '%s\n' $BUNDLE_VERBS; }
@@ -45,6 +45,7 @@ Verbs:
   export [--dir DIR]           Download the latest revision of every $noun
   import NAME ZIP|DIR          Import a bundle as a new revision
   deploy NAME REV|--latest     Deploy a revision to --env
+  push NAME [ZIP|DIR]          Import a local bundle and deploy it to --env
   undeploy NAME [REV]          Undeploy from --env (default: whatever is deployed)
   delete-revision NAME REV...  Delete revisions (ranges like 3-7 allowed)
   clean-revisions NAME...|--all  Delete old undeployed revisions (keeps newest N)
@@ -99,11 +100,29 @@ EOF
       ;;
     deploy)
       cat <<EOF
-Usage: apigee $label deploy NAME (REV | --latest) [--no-override] [--service-account EMAIL]
+Usage: apigee $label deploy NAME (REV | --latest) [--no-override] [--service-account EMAIL | --no-service-account]
 
 Deploy a revision to --env. By default override=true so the new revision
-replaces the currently deployed one without downtime. --service-account is
-Apigee X/hybrid only. Mutating: asks for confirmation unless --yes.
+replaces the currently deployed one without downtime.
+
+On Apigee X/hybrid, when neither --service-account nor --no-service-account is
+given, deploy reuses the service account of the active deployment in --env, or
+attaches \$APIGEE_SERVICE_ACCOUNT when the bundle uses Google-authenticated
+policies (CloudLogging, GoogleAccessToken, GoogleIDToken, callouts, Vertex AI).
+Mutating: asks for confirmation unless --yes.
+EOF
+      ;;
+    push)
+      local default_subdir
+      if [[ "$label" == proxy ]]; then default_subdir="apiproxies/NAME"; else default_subdir="sharedflows/NAME"; fi
+      cat <<EOF
+Usage: apigee $label push NAME [ZIP|DIR] [--validate] [--no-override] [--service-account EMAIL | --no-service-account]
+
+Zip (if DIR), import as a new revision, and deploy to --env in one step.
+When ZIP|DIR is omitted, searches the current directory for $article $noun
+checkout (./$default_subdir, ./NAME, ./$(bundle_dir_name "$label"), or ./NAME.zip).
+Resolves the runtime service account on Apigee X/hybrid the same way as deploy.
+Mutating: asks for confirmation once unless --yes.
 EOF
       ;;
     undeploy)
@@ -295,16 +314,223 @@ bundle_download() {
 }
 
 bundle_zip_dir() {
-  local label="$1" dir="$2" zipfile="$3" sub
+  local label="$1" dir="$2" zipfile="$3" sub abs_dir
   sub="$(bundle_dir_name "$label")"
   apigee_have zip || apigee_die "zip is required to import a directory"
-  if [[ -d "$dir/$sub" ]]; then
-    (cd "$dir" && zip -qr "$zipfile" "$sub" -x '*.DS_Store')
-  elif [[ "$(basename "$dir")" == "$sub" ]]; then
-    (cd "$dir/.." && zip -qr "$zipfile" "$sub" -x '*.DS_Store')
+  [[ "$zipfile" == /* ]] || zipfile="$PWD/$zipfile"
+  abs_dir="$(CDPATH='' cd "$dir" 2>/dev/null && pwd)" || apigee_die "no such directory: $dir"
+  if [[ -d "$abs_dir/$sub" ]]; then
+    (cd "$abs_dir" && zip -qr "$zipfile" "$sub" -x '*.DS_Store')
+  elif [[ "$(basename "$abs_dir")" == "$sub" ]]; then
+    (cd "$abs_dir/.." && zip -qr "$zipfile" "$sub" -x '*.DS_Store')
   else
     apigee_die "$dir does not contain $sub/"
   fi
+}
+
+bundle_resolve_source() {
+  local label="$1" name="$2" sub c cur_base
+  sub="$(bundle_dir_name "$label")"
+  if [[ "$label" == proxy ]]; then
+    for c in "./apiproxies/$name" "./proxies/$name" "./apis/$name" "./$name"; do
+      [[ -d "$c/$sub" ]] && { printf '%s\n' "$c"; return 0; }
+    done
+  else
+    for c in "./sharedflows/$name" "./sharedflow/$name" "./$name"; do
+      [[ -d "$c/$sub" ]] && { printf '%s\n' "$c"; return 0; }
+    done
+  fi
+  if [[ -d "./$sub" ]]; then
+    printf '.\n'
+    return 0
+  fi
+  cur_base="$(basename "$PWD")"
+  if [[ "$cur_base" == "$sub" ]]; then
+    printf '.\n'
+    return 0
+  fi
+  if [[ -f "./$name.zip" ]]; then
+    printf './%s.zip\n' "$name"
+    return 0
+  fi
+  apigee_die "missing ZIP or DIR (could not find $label '$name' in current directory; pass ZIP|DIR)"
+}
+
+# Prints the first XML policy/target element that requires a GCP runtime
+# service account on Apigee X, ignoring XML comments; exits 1 if none found.
+_bundle_xml_first_gcp_tag() {
+  local cleaned tag
+  cleaned="$(awk '
+    { buf = buf "\n" $0 }
+    END {
+      while (match(buf, /<!--/)) {
+        pre = substr(buf, 1, RSTART - 1)
+        rest = substr(buf, RSTART + 4)
+        if (match(rest, /-->/)) {
+          buf = pre substr(rest, RSTART + 3)
+        } else {
+          buf = pre
+          break
+        }
+      }
+      print buf
+    }
+  ')"
+  tag="$(printf '%s\n' "$cleaned" | grep -Eo '<[[:space:]]*(CloudLogging|GoogleAccessToken|GoogleIDToken|ExternalCallout|ExtensionCallout|SemanticCacheLookup|SemanticCachePopulate|SanitizeUserPrompt|SanitizeModelResponse)([[:space:]/>]|$)' | head -n 1 | sed -E 's/^<[[:space:]]*//; s/[[:space:]/>].*$//')" || true
+  if [[ -z "$tag" ]]; then
+    tag="$(printf '%s\n' "$cleaned" | grep -Eo '<[[:space:]]*Authentication([[:space:]/>]|$)' | head -n 1 | sed -E 's/^<[[:space:]]*//; s/[[:space:]/>].*$//')" || true
+  fi
+  [[ -n "$tag" ]] && printf '%s\n' "$tag"
+}
+
+bundle_detect_gcp_auth_policy() {
+  local target="$1"
+  [[ -n "$target" && -e "$target" ]] || return 1
+  if apigee_have python3 && [[ "${APIGEE_XML_ENGINE:-auto}" != shell ]]; then
+    python3 - "$target" <<'PY'
+import os, re, sys, zipfile
+
+SPECIFIC_RE = re.compile(
+    r"<\s*(CloudLogging|GoogleAccessToken|GoogleIDToken|ExternalCallout|"
+    r"ExtensionCallout|SemanticCacheLookup|SemanticCachePopulate|"
+    r"SanitizeUserPrompt|SanitizeModelResponse)(?:[\s/>]|$)"
+)
+AUTH_RE = re.compile(r"<\s*(Authentication)(?:[\s/>]|$)")
+COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
+
+def check_xml(text):
+    cleaned = COMMENT_RE.sub("", text)
+    m = SPECIFIC_RE.search(cleaned) or AUTH_RE.search(cleaned)
+    return m.group(1) if m else None
+
+target = sys.argv[1]
+fallback = None
+if os.path.isdir(target):
+    for dp, _, fns in sorted(os.walk(target)):
+        for fn in sorted(fns):
+            if fn.lower().endswith(".xml"):
+                try:
+                    with open(os.path.join(dp, fn), "r", encoding="utf-8", errors="ignore") as f:
+                        cleaned = COMMENT_RE.sub("", f.read())
+                except OSError:
+                    continue
+                m = SPECIFIC_RE.search(cleaned)
+                if m:
+                    print(m.group(1))
+                    sys.exit(0)
+                if fallback is None:
+                    ma = AUTH_RE.search(cleaned)
+                    if ma:
+                        fallback = ma.group(1)
+elif os.path.isfile(target):
+    try:
+        with zipfile.ZipFile(target, "r") as zf:
+            for name in sorted(zf.namelist()):
+                if name.lower().endswith(".xml") and not name.endswith("/"):
+                    cleaned = COMMENT_RE.sub("", zf.read(name).decode("utf-8", errors="ignore"))
+                    m = SPECIFIC_RE.search(cleaned)
+                    if m:
+                        print(m.group(1))
+                        sys.exit(0)
+                    if fallback is None:
+                        ma = AUTH_RE.search(cleaned)
+                        if ma:
+                            fallback = ma.group(1)
+    except (zipfile.BadZipFile, OSError):
+        sys.exit(1)
+if fallback:
+    print(fallback)
+    sys.exit(0)
+sys.exit(1)
+PY
+    return $?
+  fi
+  if [[ -d "$target" ]]; then
+    find "$target" -type f \( -name '*.xml' -o -name '*.XML' \) -exec cat {} + 2>/dev/null | _bundle_xml_first_gcp_tag
+  elif [[ -f "$target" ]] && apigee_have unzip; then
+    unzip -tq "$target" >/dev/null 2>&1 || return 1
+    local udir rc=0
+    udir="$(apigee_tmpdir)/xmlcheck.$$"
+    mkdir -p "$udir"
+    unzip -qo "$target" -d "$udir" 2>/dev/null || { rm -rf "$udir"; return 1; }
+    find "$udir" -type f \( -name '*.xml' -o -name '*.XML' \) -exec cat {} + 2>/dev/null | _bundle_xml_first_gcp_tag || rc=$?
+    rm -rf "$udir"
+    return "$rc"
+  else
+    return 1
+  fi
+}
+
+# Prints the service account email of NAME's active deployment in ENV, or nothing.
+bundle_active_service_account() {
+  local label="$1" name="$2" env="${3:-$(apigee_env)}" body line rev best_rev=-1 best_sa="" sa
+  apigee_token >/dev/null || exit 1
+  body="$(apigee_get "$(apigee_org_path)/environments/$(apigee_urlencode "$env")/$(bundle_collection "$label")/$(apigee_urlencode "$name")/deployments" --ok 400,404 2>/dev/null)" || return 0
+  case "$(apigee_last_status)" in
+    400 | 404) return 0 ;;
+  esac
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    rev="$(printf '%s' "$line" | apigee_json get revision)"
+    sa="$(printf '%s' "$line" | apigee_json get serviceAccount | sed 's|.*/serviceAccounts/||')"
+    if [[ "$rev" =~ ^[0-9]+$ ]] && ((rev >= best_rev)); then
+      best_rev="$rev"
+      best_sa="$sa"
+    fi
+  done <<EOF
+$(printf '%s' "$body" | apigee_json items deployments)
+EOF
+  if [[ -z "$best_sa" && "$best_rev" -ge 0 ]]; then
+    best_sa="$(bundle_source_service_account "$label" "$name" "$best_rev" "$env")"
+  fi
+  [[ -n "$best_sa" ]] && printf '%s\n' "$best_sa"
+  return 0
+}
+
+# Resolves the runtime service account to attach when deploying NAME to --env.
+#   bundle_resolve_deploy_sa LABEL NAME MODE EXPLICIT_SA [LOCAL_BUNDLE] [REV]
+bundle_resolve_deploy_sa() {
+  local label="$1" name="$2" mode="$3" explicit_sa="${4:-}" local_src="${5:-}" rev="${6:-}"
+  case "$mode" in
+    explicit)
+      [[ -n "$explicit_sa" ]] || apigee_die "--service-account needs an EMAIL"
+      apigee_require_platform x "--service-account"
+      printf '%s\n' "$explicit_sa"
+      return 0
+      ;;
+    none)
+      return 0
+      ;;
+  esac
+  [[ "$APIGEE_KIND" == x ]] || return 0
+  local env active_sa
+  env="$(apigee_env)" || exit 1
+  active_sa="$(bundle_active_service_account "$label" "$name" "$env")"
+  if [[ -n "$active_sa" ]]; then
+    apigee_info "using service account from active deployment in $env: $active_sa"
+    printf '%s\n' "$active_sa"
+    return 0
+  fi
+  [[ -n "${APIGEE_SERVICE_ACCOUNT:-}" ]] || return 0
+  local inspect="$local_src" tmpzip="" tag=""
+  if [[ -z "$inspect" || ! -e "$inspect" ]]; then
+    if [[ -n "$rev" ]]; then
+      tmpzip="$(apigee_mktemp bundle)"
+      if (umask 077 && apigee_request GET "$(bundle_path "$label" "$name")/revisions/$rev?format=bundle" \
+        --accept '*/*' --output "$tmpzip" --ok 400,404 >/dev/null 2>&1) && [[ "$(apigee_last_status)" == 200 ]]; then
+        inspect="$tmpzip"
+      fi
+    fi
+  fi
+  if [[ -n "$inspect" && -e "$inspect" ]]; then
+    tag="$(bundle_detect_gcp_auth_policy "$inspect")" || tag=""
+  fi
+  [[ -n "$tmpzip" ]] && rm -f "$tmpzip"
+  if [[ -n "$tag" ]]; then
+    apigee_info "using APIGEE_SERVICE_ACCOUNT ($APIGEE_SERVICE_ACCOUNT): bundle uses <$tag>"
+    printf '%s\n' "$APIGEE_SERVICE_ACCOUNT"
+  fi
+  return 0
 }
 
 bundle_import() {
@@ -336,35 +562,105 @@ bundle_import() {
 }
 
 bundle_deploy() {
-  local label="$1" name="" rev="" latest=false override=true sa=""
+  local label="$1" name="" rev="" latest=false override=true sa="" sa_mode=auto
   shift
   while (($#)); do
     case "$1" in
       --latest) latest=true; shift ;;
       --no-override) override=false; shift ;;
       --override) override=true; shift ;;
-      --service-account) sa="$2"; shift 2 ;;
+      --service-account)
+        [[ $# -ge 2 ]] || apigee_die "--service-account needs an EMAIL"
+        sa="$2"; sa_mode=explicit; shift 2 ;;
+      --service-account=*)
+        sa="${1#--service-account=}"; sa_mode=explicit; shift ;;
+      --no-service-account)
+        sa=""; sa_mode=none; shift ;;
       -*) apigee_die "unknown option $1" ;;
       *) if [[ -z "$name" ]]; then name="$1"; else rev="$1"; fi; shift ;;
     esac
   done
   bundle_require_name "$label" "$name" deploy
+  local env
+  env="$(apigee_env)" || exit 1
   if [[ -z "$rev" ]]; then
     [[ "$latest" == true ]] || apigee_die "specify a revision or --latest"
     rev="$(bundle_latest "$label" "$name")" || exit 1
   fi
   [[ "$rev" =~ ^[0-9]+$ ]] || apigee_die "bad revision '$rev'"
+  sa="$(bundle_resolve_deploy_sa "$label" "$name" "$sa_mode" "$sa" "${APIGEE_BUNDLE_SOURCE:-}" "$rev")" || exit 1
   local query="override=$override"
   if [[ -n "$sa" ]]; then
-    apigee_require_platform x "--service-account"
     query="$query&serviceAccount=$(apigee_urlencode "$sa")"
   fi
-  apigee_confirm "Deploy $label '$name' revision $rev to environment '$(apigee_env)'."
+  apigee_confirm "Deploy $label '$name' revision $rev to environment '$env'${sa:+ (service account: $sa)}."
   local body
   body="$(apigee_request POST "$(bundle_env_path "$label" "$name")/revisions/$rev/deployments?$query" \
     --content-type application/x-www-form-urlencoded)" || exit 1
   if [[ -n "$body" ]]; then
     printf '%s' "$body" | apigee_json pretty
+  fi
+}
+
+bundle_push() {
+  local label="$1" name="" src="" validate=false override=true sa="" sa_mode=auto
+  shift
+  while (($#)); do
+    case "$1" in
+      --validate) validate=true; shift ;;
+      --no-override) override=false; shift ;;
+      --override) override=true; shift ;;
+      --service-account)
+        [[ $# -ge 2 ]] || apigee_die "--service-account needs an EMAIL"
+        sa="$2"; sa_mode=explicit; shift 2 ;;
+      --service-account=*)
+        sa="${1#--service-account=}"; sa_mode=explicit; shift ;;
+      --no-service-account)
+        sa=""; sa_mode=none; shift ;;
+      -*) apigee_die "unknown option $1" ;;
+      *)
+        if [[ -z "$name" ]]; then
+          name="$1"
+        elif [[ -z "$src" ]]; then
+          src="$1"
+        else
+          apigee_die "unexpected argument '$1' (see 'apigee $label push --help')"
+        fi
+        shift
+        ;;
+    esac
+  done
+  bundle_require_name "$label" "$name" push
+  local env
+  env="$(apigee_env)" || exit 1
+  [[ -n "$src" ]] || src="$(bundle_resolve_source "$label" "$name")" || exit 1
+  local zipfile="$src"
+  if [[ -d "$src" ]]; then
+    zipfile="$(apigee_tmpdir)/$name.zip"
+    bundle_zip_dir "$label" "$src" "$zipfile"
+  fi
+  [[ -f "$zipfile" ]] || apigee_die "bundle not found: $src"
+  sa="$(bundle_resolve_deploy_sa "$label" "$name" "$sa_mode" "$sa" "$zipfile" "")" || exit 1
+  apigee_confirm "Import $src and deploy $label '$name' to environment '$env'${sa:+ (service account: $sa)}."
+  local import_query import_body rev deploy_query deploy_body
+  import_query="action=import&name=$(apigee_urlencode "$name")"
+  [[ "$validate" == true ]] && import_query="$import_query&validate=true"
+  import_body="$(apigee_request POST "$(apigee_org_path)/$(bundle_collection "$label")?$import_query" --form "file=@$zipfile")" || exit 1
+  if [[ "$APIGEE_DRY_RUN" == 1 ]]; then
+    rev="<new-rev>"
+  else
+    rev="$(printf '%s' "$import_body" | apigee_json get revision)"
+    [[ -n "$rev" ]] || apigee_die "import of $label '$name' returned no revision"
+    apigee_info "imported $label $name as revision $rev"
+  fi
+  deploy_query="override=$override"
+  if [[ -n "$sa" ]]; then
+    deploy_query="$deploy_query&serviceAccount=$(apigee_urlencode "$sa")"
+  fi
+  deploy_body="$(apigee_request POST "$(bundle_env_path "$label" "$name")/revisions/$rev/deployments?$deploy_query" \
+    --content-type application/x-www-form-urlencoded)" || exit 1
+  if [[ -n "$deploy_body" ]]; then
+    printf '%s' "$deploy_body" | apigee_json pretty
   fi
 }
 
@@ -531,6 +827,7 @@ bundle_main() {
     download) bundle_download "$label" "$@" ;;
     import) bundle_import "$label" "$@" ;;
     deploy) bundle_deploy "$label" "$@" ;;
+    push) bundle_push "$label" "$@" ;;
     undeploy) bundle_undeploy "$label" "$@" ;;
     delete) bundle_delete_all "$label" "$@" ;;
     delete-revision) bundle_delete_revision_cmd "$label" "$@" ;;

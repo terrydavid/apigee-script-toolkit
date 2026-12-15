@@ -31,7 +31,7 @@ apigee_usage() {
 Usage: apigee [global options] <resource> <verb> [options]
 
 Resources and verbs:
-  proxy          list revisions latest deployed download import deploy undeploy
+  proxy          list revisions latest deployed download import deploy push undeploy
                  delete-revision clean-revisions compare
   sharedflow     (same verbs as proxy)
   kvm            list get create delete put export import

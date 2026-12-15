@@ -11,7 +11,7 @@
 _apigee_resources="proxy sharedflow kvm target-server keystore truststore app developer product credential role resourcefile audit raw appgroup datacollector datastore reference securityprofile site endpoint operation apicategory apidoc flowhook trace iam sync cache env virtualhost envgroup instance server stats report user org token sa profile doctor"
 _apigee_aliases="proxies api apis sharedflows sf kvms keyvaluemap target-servers targetserver ts keystores truststores apps developers dev products apiproduct credentials key keys roles resource resourcefiles caches envs environment environments virtualhosts vhost envgroups instances servers stat reports users organization profiles"
 _apigee_global_opts="--platform --org --env --profile -n --dry-run -y --yes --debug --json-engine --version -h --help"
-_apigee_bundle_verbs="list revisions latest deployed stale export download import deploy undeploy delete delete-revision clean-revisions compare"
+_apigee_bundle_verbs="list revisions latest deployed stale export download import deploy push undeploy delete delete-revision clean-revisions compare"
 
 # Fill COMPREPLY with one candidate per input line (bash 3.2 has no mapfile).
 _apigee_reply() {
@@ -112,7 +112,9 @@ _apigee_verb_opts() { # resource verb
     "proxy export" | "sharedflow export") echo "--dir" ;;
     "stats traffic") echo "--by --select --time-unit" ;;
     "stats query") echo "--select --range --filter --limit --time-unit --sort --sortby" ;;
-    "proxy deploy" | "sharedflow deploy") echo "--latest --service-account" ;;
+    "proxy import" | "sharedflow import") echo "--validate" ;;
+    "proxy deploy" | "sharedflow deploy") echo "--latest --no-override --service-account --no-service-account" ;;
+    "proxy push" | "sharedflow push") echo "--validate --no-override --service-account --no-service-account" ;;
     "proxy clean-revisions" | "sharedflow clean-revisions") echo "--all --keep" ;;
     *) echo "--help" ;;
   esac

@@ -44,7 +44,7 @@ apigee --help | apigee <resource> --help | apigee <resource> <verb> --help
 
 | Resource | Verbs | Platforms |
 |----------|-------|-----------|
-| `proxy` | list revisions latest deployed stale export download import deploy undeploy delete delete-revision clean-revisions compare (`delete` refuses while deployed) | all |
+| `proxy` | list revisions latest deployed stale export download import deploy push undeploy delete delete-revision clean-revisions compare (`delete` refuses while deployed) | all |
 | `sharedflow` | same as `proxy` | all |
 | `kvm` | list get create delete flush put export import (`--scope env\|org\|proxy:NAME\|company:NAME`; company is Edge/OPDK) | all |
 | `target-server` | list get create update delete | all |
@@ -110,6 +110,7 @@ apigee proxy latest orders
 apigee proxy download orders --deployed -o orders.zip
 apigee proxy import orders ./orders/apiproxy --validate
 apigee proxy deploy orders --latest --yes
+apigee sf push sf_MessageLogging --yes            # zip + import + deploy (resolves SA on X)
 apigee proxy delete-revision orders 3-7          # skips deployed revisions
 apigee proxy clean-revisions --all --keep 5 --dry-run
 apigee proxy compare orders 12 14                # diff two revisions
@@ -166,8 +167,8 @@ for example `APIGEE_EDGE_SSO_CLIENT` and `APIGEE_EDGE_MFA_CODE`. This also
 hides harmless settings such as `APIGEE_EDGE_TOKEN_URL`.
 
 Key variables: `APIGEE_PLATFORM` (`x`, `hybrid`, `edge`, `opdk`), `APIGEE_ORG`,
-`APIGEE_ENV`, `APIGEE_X_API_URL`, `APIGEE_EDGE_MGMT_URL`, `APIGEE_EDGE_AUTH`,
-`APIGEE_EDGE_USER`, `APIGEE_EDGE_TOKEN_URL`, `APIGEE_KVM_READER_URL`.
+`APIGEE_ENV`, `APIGEE_X_API_URL`, `APIGEE_SERVICE_ACCOUNT`, `APIGEE_EDGE_MGMT_URL`,
+`APIGEE_EDGE_AUTH`, `APIGEE_EDGE_USER`, `APIGEE_EDGE_TOKEN_URL`, `APIGEE_KVM_READER_URL`.
 
 ## Shell completion
 
@@ -476,11 +477,14 @@ apigee env import ./snap --env test --deploy  # recreate it somewhere else
   `--existing-revisions --deploy` to skip the upload and deploy the revision named in each
   file (`NAME-revN.zip`) to the target environment instead. This also avoids the "belongs
   to space" 403, which blocks uploads, not deployments.
-- **Deployment service account (Apigee X):** bundles that need a service account (error
-  `MISSING_SERVICE_ACCOUNT`) are deployed with `--service-account EMAIL` on `env import`,
-  as with `proxy deploy`. The export does not record which service account each
-  deployment used; `--service-account-from ENV` reads it from the deployment of the same
-  revision in ENV (for example `dev`) and gives each bundle its own, or none if it had none.
+- **Deployment service account (Apigee X):** `deploy`, `push` and `env import --deploy`
+  resolve the runtime service account in order: (1) explicit `--service-account EMAIL`
+  (or `--no-service-account` to omit), (2) the service account already attached to the
+  active deployment in `--env`, (3) `APIGEE_SERVICE_ACCOUNT` from the profile/environment
+  when the bundle's XML policies require Google authentication (`CloudLogging`,
+  `GoogleAccessToken`, `GoogleIDToken`, callouts, Vertex AI), or none otherwise. On
+  `env import`, `--service-account-from ENV` reads each bundle's service account from its
+  deployment in `ENV` (for example `dev`) and gives each bundle its own, or none if it had none.
 - **App credentials:** consumer keys and secrets are shown as `"<redacted>"` by `app get`,
   `app export` and `env export`. Add `--show-credentials` to include them. Exports made that
   way are restored on import (the key Apigee generates is removed); redacted ones are not,
