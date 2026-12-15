@@ -77,9 +77,11 @@ kvm put m1 k1 v1
 target-server create ts1 --host h.example.com --port 443
 target-server delete ts1
 proxy deploy p1 2
+proxy push p1 $zip
 proxy undeploy p1 2
 proxy delete-revision p1 1
 proxy import p1 $zip
+sharedflow push p1 $zip
 sharedflow delete-revision p1 1
 app approve --developer d@example.com app1
 app revoke --developer d@example.com app1

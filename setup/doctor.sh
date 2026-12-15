@@ -66,6 +66,7 @@ case "${APIGEE_PLATFORM:-}" in
 esac
 if [[ -n "${APIGEE_ORG:-}" ]]; then ok "APIGEE_ORG=$APIGEE_ORG"; else bad "APIGEE_ORG is not set" "export APIGEE_ORG=<org> or set it in your profile"; fi
 if [[ -n "${APIGEE_ENV:-}" ]]; then ok "APIGEE_ENV=$APIGEE_ENV"; else printf '  [warn] APIGEE_ENV is not set (needed by environment-scoped commands)\n'; fi
+if [[ -n "${APIGEE_SERVICE_ACCOUNT:-}" ]]; then ok "APIGEE_SERVICE_ACCOUNT=$APIGEE_SERVICE_ACCOUNT"; fi
 
 if ((problems > 0)); then
   printf '\n%d problem(s) found; fix the configuration first.\n' "$problems"

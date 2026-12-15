@@ -92,8 +92,9 @@ Options:
                   another environment): uploading would only create duplicate revisions.
                   Needs --deploy.
   --service-account EMAIL
-                  service account for the deployments (Apigee X; bundles that use
-                  Google authentication or similar require one)
+                  service account for the deployments (Apigee X; when omitted, each
+                  bundle reuses any active service account in --env or falls back to
+                  $APIGEE_SERVICE_ACCOUNT when its policies require Google auth)
   --service-account-from ENV
                   give each bundle the same service account as its deployment in ENV
                   (none if that deployment has none). Overrides --service-account.
@@ -269,7 +270,11 @@ env_import_bundles() {
       sa="$(bundle_source_service_account "$label" "$name" "$rev" "$sa_from")"
     fi
     sa_args=()
-    [[ -n "$sa" ]] && sa_args=(--service-account "$sa")
+    if [[ -n "$sa" ]]; then
+      sa_args=(--service-account "$sa")
+    elif [[ -n "$sa_from" ]]; then
+      sa_args=(--no-service-account)
+    fi
     if [[ "$existing" == true ]]; then
       rev="${base##*-rev}"
       if [[ ! "$rev" =~ ^[0-9]+$ ]]; then
@@ -277,7 +282,7 @@ env_import_bundles() {
         echo failed >>"$results"
         continue
       fi
-      if (bundle_deploy "$label" "$name" "$rev" ${sa_args[@]+"${sa_args[@]}"} >/dev/null); then
+      if (APIGEE_BUNDLE_SOURCE="$zip" bundle_deploy "$label" "$name" "$rev" ${sa_args[@]+"${sa_args[@]}"} >/dev/null); then
         apigee_info "deployed existing $label $name revision $rev to $(apigee_env)"
         echo created >>"$results"
       else
@@ -295,7 +300,7 @@ env_import_bundles() {
     if rev="$(bundle_import "$label" "$name" "$zip")" && [[ -n "$rev" ]]; then
       apigee_info "imported $label $name as revision $rev"
       if [[ "$deploy" == true ]]; then
-        if (bundle_deploy "$label" "$name" "$rev" ${sa_args[@]+"${sa_args[@]}"} >/dev/null); then
+        if (APIGEE_BUNDLE_SOURCE="$zip" bundle_deploy "$label" "$name" "$rev" ${sa_args[@]+"${sa_args[@]}"} >/dev/null); then
           echo created >>"$results"
         else
           apigee_warn "deploy of $label $name revision $rev failed"
