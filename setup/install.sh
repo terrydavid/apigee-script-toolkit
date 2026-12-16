@@ -96,10 +96,11 @@ fi
 offer security 'command -v security' '' 0 "macOS Keychain (Edge credentials)"
 
 if [[ "$OPTIONAL" == 1 || "$MODE" == check ]]; then
+  offer node 'node --version' "${BREW:+brew install node}" 0 "optional: bin/apigee2openapi, apigee proxy openapi, tools/cvtPEM2JWK.js"
   offer apigeelint 'apigeelint --version' "$(have npm && printf 'npm install -g apigeelint')" 0 "optional: proxy bundle linter"
   offer apigeecli 'apigeecli --version' '' 0 "optional: see https://github.com/apigee/apigeecli#installation"
-  offer node-jose "test -d '$HOME_DIR/tools/node_modules/node-jose'" \
-    "$(have npm && printf "npm --prefix '%s/tools' install" "$HOME_DIR")" 0 "optional: tools/cvtPEM2JWK.js"
+  offer tools-npm "test -d '$HOME_DIR/tools/node_modules/node-jose' && test -d '$HOME_DIR/tools/node_modules/xml2js'" \
+    "$(have npm && printf "npm --prefix '%s/tools' install" "$HOME_DIR")" 0 "optional: tools/cvtPEM2JWK.js and tools/apig2oapi (xml2js)"
 fi
 
 if [[ "$missing_required" == 1 ]]; then

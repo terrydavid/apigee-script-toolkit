@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+'use strict';
+
+const path = require('path');
+const cli = require('../lib/util/cli');
+const fetch = require('../lib/fetchApi');
+
+function readStdin(cb) {
+  const chunks = [];
+  process.stdin.on('data', (c) => chunks.push(c));
+  process.stdin.on('end', () => cb(null, Buffer.concat(chunks).toString('utf8').trim()));
+  process.stdin.on('error', (err) => cb(err));
+}
+
+function main() {
+  const progName = process.env.APIG2OAPI_PROG || path.basename(process.argv[1] || 'apigee2openapi');
+  let opts;
+  try {
+    opts = cli.parseArgs(process.argv);
+  } catch (err) {
+    process.stderr.write(`${progName}: error: ${err.message}\n`);
+    process.exit(2);
+  }
+
+  if (opts.help) {
+    process.stdout.write(`${cli.helpText(progName)}\n`);
+    return;
+  }
+
+  if (opts.showVersion) {
+    process.stdout.write(`${cli.version()}\n`);
+    return;
+  }
+
+  const run = (tokenFromStdin) => {
+    if (tokenFromStdin) {
+      opts.token = tokenFromStdin;
+    }
+    fetch.fetchProxy(opts, (err) => {
+      if (err) {
+        process.stderr.write(`${progName}: error: ${err.message || err}\n`);
+        process.exit(1);
+      }
+    });
+  };
+
+  if (opts.tokenStdin) {
+    readStdin((err, tok) => {
+      if (err || !tok) {
+        process.stderr.write(`${progName}: error: --token-stdin received an empty token\n`);
+        process.exit(1);
+      }
+      run(tok);
+    });
+  } else {
+    run('');
+  }
+}
+
+main();

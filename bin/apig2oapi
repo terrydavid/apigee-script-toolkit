@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#
+# apig2oapi — alias entrypoint for apigee2openapi.
+#
+set -euo pipefail
+
+apig2oapi_resolve_bin_dir() {
+  local src="${BASH_SOURCE[0]}" dir
+  while [[ -L "$src" ]]; do
+    dir="$(CDPATH='' cd -P "$(dirname "$src")" >/dev/null && pwd)"
+    src="$(readlink "$src")"
+    [[ "$src" == /* ]] || src="$dir/$src"
+  done
+  CDPATH='' cd -P "$(dirname "$src")" >/dev/null && pwd
+}
+
+export APIG2OAPI_PROG="${APIG2OAPI_PROG:-$(basename "$0")}"
+exec "$(apig2oapi_resolve_bin_dir)/apigee2openapi" "$@"

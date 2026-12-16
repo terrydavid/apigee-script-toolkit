@@ -5,9 +5,10 @@
 # resource label ("proxy" or "sharedflow").
 
 BUNDLE_VERBS="list revisions latest deployed stale export download import deploy push undeploy delete delete-revision clean-revisions compare"
+PROXY_ONLY_VERBS="openapi"
 
 # shellcheck disable=SC2086
-proxy_verbs() { printf '%s\n' $BUNDLE_VERBS; }
+proxy_verbs() { printf '%s\n' $BUNDLE_VERBS $PROXY_ONLY_VERBS; }
 # shellcheck disable=SC2086
 sharedflow_verbs() { printf '%s\n' $BUNDLE_VERBS; }
 proxy_help() { bundle_help proxy "${1:-}"; }
@@ -49,7 +50,7 @@ Verbs:
   undeploy NAME [REV]          Undeploy from --env (default: whatever is deployed)
   delete-revision NAME REV...  Delete revisions (ranges like 3-7 allowed)
   clean-revisions NAME...|--all  Delete old undeployed revisions (keeps newest N)
-  compare NAME [A [B]]         Diff two revisions, or a revision and a local dir
+  compare NAME [A [B]]         Diff two revisions, or a revision and a local dir$(if [[ "$label" == proxy ]]; then printf '\n  openapi NAME [REV]           Generate an OpenAPI 2.0/3.0 spec from a proxy bundle'; fi)
 
 Run 'apigee $label <verb> --help' for details.
 EOF
@@ -161,6 +162,21 @@ Usage: apigee $label compare NAME [REV_A [REV_B]]
 Recursive diff of two revisions (default: latest vs. the one deployed in
 --env), or of a revision (default: deployed in --env, else latest) and a local
 source directory. Exit status: 0 identical, 1 different.
+EOF
+      ;;
+    openapi)
+      [[ "$label" == proxy ]] || apigee_die "unknown $label verb '$verb' (see 'apigee $label --help')"
+      cat <<EOF
+Usage: apigee proxy openapi NAME [REV] [--latest | --deployed] [-e URL] [-o FILE | -d DIR] [--openapi 2.0|3.0]
+       apigee proxy openapi [NAME] (--dir LOCAL_DIR | --bundle ZIP) [-e URL] [-o FILE | -d DIR] [--openapi 2.0|3.0]
+
+Generate an OpenAPI 2.0 (Swagger, default) or 3.0.3 (--openapi 3.0 / --oas3)
+JSON specification from an API proxy bundle.
+
+Without --dir or --bundle, downloads the revision bundle (default: latest, or
+--deployed in --env) using the active platform configuration. Output defaults
+to ./NAME-openapi.json (use -o - for stdout, or -d DIR for per-ProxyEndpoint
+files). Read-only against Apigee.
 EOF
       ;;
     *) apigee_die "unknown $label verb '$verb' (see 'apigee $label --help')" ;;
@@ -814,6 +830,113 @@ bundle_compare() {
   return "$rc"
 }
 
+bundle_openapi() {
+  local label="$1" name="" rev="" mode=latest src="" endpoint="" dest_dir="" out_file="" oas_ver="2.0"
+  shift
+  [[ "$label" == proxy ]] || apigee_die "unknown $label verb 'openapi' (see 'apigee $label --help')"
+  while (($#)); do
+    case "$1" in
+      --latest) mode=latest; shift ;;
+      --deployed) mode=deployed; shift ;;
+      --dir | --bundle | -l | --local)
+        [[ $# -ge 2 ]] || apigee_die "$1 needs a path"
+        src="$2"; shift 2 ;;
+      --dir=* | --bundle=* | --local=*)
+        src="${1#*=}"; shift ;;
+      -e | --endpoint)
+        [[ $# -ge 2 ]] || apigee_die "$1 needs a URL"
+        endpoint="$2"; shift 2 ;;
+      --endpoint=*)
+        endpoint="${1#--endpoint=}"; shift ;;
+      -d | --out | --destination)
+        [[ $# -ge 2 ]] || apigee_die "$1 needs a directory"
+        dest_dir="$2"; shift 2 ;;
+      --out=* | --destination=*)
+        dest_dir="${1#*=}"; shift ;;
+      -o | --output)
+        [[ $# -ge 2 ]] || apigee_die "$1 needs a file path (or -)"
+        out_file="$2"; shift 2 ;;
+      --output=*)
+        out_file="${1#--output=}"; shift ;;
+      --openapi)
+        [[ $# -ge 2 ]] || apigee_die "--openapi needs 2.0 or 3.0"
+        oas_ver="$2"; shift 2 ;;
+      --openapi=*)
+        oas_ver="${1#--openapi=}"; shift ;;
+      --oas3)
+        oas_ver="3.0"; shift ;;
+      -*) apigee_die "unknown option $1 (see 'apigee proxy openapi --help')" ;;
+      *)
+        if [[ -z "$name" ]]; then
+          name="$1"
+        elif [[ -z "$rev" ]]; then
+          rev="$1"
+        else
+          apigee_die "unexpected argument '$1' (see 'apigee proxy openapi --help')"
+        fi
+        shift
+        ;;
+    esac
+  done
+
+  apigee_have node || apigee_die "node is required for 'apigee proxy openapi' (install Node.js)"
+  case "$oas_ver" in
+    2 | 2.0) oas_ver="2.0" ;;
+    3 | 3.0 | 3.0.3) oas_ver="3.0" ;;
+    *) apigee_die "unsupported --openapi version '$oas_ver' (use 2.0 or 3.0)" ;;
+  esac
+
+  if [[ -n "$src" ]]; then
+    [[ -e "$src" ]] || apigee_die "bundle not found: $src"
+  else
+    bundle_require_name "$label" "$name" openapi
+    if [[ -z "$rev" ]]; then
+      if [[ "$mode" == deployed ]]; then
+        rev="$(bundle_deployed_env "$label" "$name" | tail -n 1)"
+        [[ -n "$rev" ]] || apigee_die "$label '$name' is not deployed in $(apigee_env)"
+      else
+        rev="$(bundle_latest "$label" "$name")" || exit 1
+      fi
+    fi
+    [[ "$rev" =~ ^[0-9]+$ ]] || apigee_die "bad revision '$rev'"
+    src="$(apigee_tmpdir)/$name-rev$rev.zip"
+    bundle_download_to "$label" "$name" "$rev" "$src"
+  fi
+
+  if [[ -z "$endpoint" ]]; then
+    if [[ "${APIGEE_FLAVOR:-}" == edge && -n "${APIGEE_ORG:-}" && -n "${APIGEE_ENV:-}" ]]; then
+      endpoint="https://${APIGEE_ORG}-${APIGEE_ENV}.apigee.net"
+    else
+      endpoint="https://example.com"
+    fi
+  fi
+
+  if [[ -z "$dest_dir" && -z "$out_file" ]]; then
+    local base_name="$name"
+    if [[ -z "$base_name" ]]; then
+      base_name="$(basename "$src")"
+      base_name="${base_name%.zip}"
+      base_name="${base_name%-rev[0-9]*}"
+      [[ "$base_name" == apiproxy || "$base_name" == . ]] && base_name="openapi"
+    fi
+    out_file="./${base_name}-openapi.json"
+  fi
+
+  local node_args=(-l "$src" -e "$endpoint" --openapi "$oas_ver" --quiet)
+  [[ -n "$name" ]] && node_args+=(-n "$name")
+  [[ -n "$dest_dir" ]] && node_args+=(-d "$dest_dir")
+  [[ -n "$out_file" ]] && node_args+=(-o "$out_file")
+
+  node "$APIGEE_TOOLKIT_HOME/tools/apig2oapi/bin/apigee2openapi" "${node_args[@]}" || exit 1
+  if [[ "$out_file" != "-" ]]; then
+    if [[ -n "$out_file" ]]; then
+      apigee_info "generated OpenAPI $oas_ver spec in $out_file"
+    else
+      apigee_info "generated OpenAPI $oas_ver spec(s) in $dest_dir"
+    fi
+  fi
+}
+
 bundle_main() {
   local label="$1" verb="${2:-}"
   shift 2 || true
@@ -833,6 +956,7 @@ bundle_main() {
     delete-revision) bundle_delete_revision_cmd "$label" "$@" ;;
     clean-revisions) bundle_clean_revisions "$label" "$@" ;;
     compare) bundle_compare "$label" "$@" ;;
+    openapi) bundle_openapi "$label" "$@" ;;
     *) apigee_die "unknown $label verb '$verb' (see 'apigee $label --help')" ;;
   esac
 }

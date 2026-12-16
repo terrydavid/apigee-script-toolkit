@@ -19,11 +19,17 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install optional Node tool dependencies
+        run: npm --prefix tools install --no-audit --no-fund
       - name: Tool versions
         run: |
           bash --version | head -n 1
           jq --version
           python3 --version
+          node --version
       - name: Run the offline test suite (jq and python3 JSON engines)
         run: bash tests/run.sh
 
@@ -34,5 +40,5 @@ jobs:
       - name: shellcheck (errors only; see .shellcheckrc)
         run: |
           shellcheck --version
-          shellcheck -S error bin/apigee bin/apigee-env lib/*.sh libexec/*.sh \
-            setup/*.sh completions/apigee.bash tests/*.sh tests/fakebin/*
+          shellcheck -S error bin/apigee bin/apigee-env bin/apigee2openapi bin/apig2oapi \
+            lib/*.sh libexec/*.sh setup/*.sh completions/apigee.bash tests/*.sh tests/fakebin/*

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#
+# apigee2openapi — generate an OpenAPI 2.0 / 3.0 spec from an Apigee API proxy bundle.
+#
+set -euo pipefail
+
+apig2oapi_resolve_home() {
+  local src="${BASH_SOURCE[0]}" dir
+  while [[ -L "$src" ]]; do
+    dir="$(CDPATH='' cd -P "$(dirname "$src")" >/dev/null && pwd)"
+    src="$(readlink "$src")"
+    [[ "$src" == /* ]] || src="$dir/$src"
+  done
+  CDPATH='' cd -P "$(dirname "$src")/.." >/dev/null && pwd
+}
+
+APIGEE_TOOLKIT_HOME="$(apig2oapi_resolve_home)"
+export APIGEE_TOOLKIT_HOME
+
+if ! command -v node >/dev/null 2>&1; then
+  printf '%s: error: node is required (install Node.js and re-run)\n' "${APIG2OAPI_PROG:-apigee2openapi}" >&2
+  exit 1
+fi
+
+export APIG2OAPI_PROG="${APIG2OAPI_PROG:-$(basename "$0")}"
+exec node "$APIGEE_TOOLKIT_HOME/tools/apig2oapi/bin/apigee2openapi" "$@"
