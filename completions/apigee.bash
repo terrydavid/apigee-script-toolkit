@@ -56,7 +56,8 @@ _apigee_canon() {
 
 _apigee_verbs_for() {
   case "$1" in
-    proxy | sharedflow) echo "$_apigee_bundle_verbs" ;;
+    proxy) echo "$_apigee_bundle_verbs openapi" ;;
+    sharedflow) echo "$_apigee_bundle_verbs" ;;
     kvm) echo "list get create delete flush put export import" ;;
     targetserver) echo "list get create update delete" ;;
     keystore | truststore) echo "list get create delete upload-cert aliases alias-get alias-delete cert csr self-signed" ;;
@@ -97,6 +98,7 @@ _apigee_verb_opts() { # resource verb
     "kvm import") echo "--overwrite --allow-masked --format" ;;
     "kvm export") echo "--format --out" ;;
     "proxy compare" | "sharedflow compare") echo "--dir" ;;
+    "proxy openapi") echo "--latest --deployed --dir --bundle --endpoint --out --output --openapi --oas3" ;;
     "proxy stale" | "sharedflow stale") echo "--include-undeployed" ;;
     "app create" | "developer create") echo "--developer --first --last --user --attr --from-file --product --callback" ;;
     "app delete") echo "--developer --prefix" ;;
@@ -142,7 +144,8 @@ _apigee() {
     --platform) _apigee_reply < <(compgen -W "x hybrid edge opdk" -- "$cur"); return 0 ;;
     --json-engine) _apigee_reply < <(compgen -W "jq python" -- "$cur"); return 0 ;;
     --profile) _apigee_reply < <(compgen -W "$(_apigee_profiles)" -- "$cur"); return 0 ;;
-    --org | --env | --service-account | --service-account-from | --kvm-format | --format | --keep) return 0 ;;
+    --openapi) _apigee_reply < <(compgen -W "2.0 3.0" -- "$cur"); return 0 ;;
+    --org | --env | --service-account | --service-account-from | --kvm-format | --format | --keep | --endpoint | -e) return 0 ;;
     --out | --dir) _apigee_reply < <(compgen -d -- "$cur"); return 0 ;;
   esac
 

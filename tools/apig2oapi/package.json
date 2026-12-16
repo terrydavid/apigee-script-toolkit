@@ -1,0 +1,26 @@
+{
+  "name": "apigee2openapi",
+  "version": "0.1.10",
+  "private": true,
+  "description": "Apigee Proxy Bundle to OpenAPI 2.0 / 3.0 conversion tool",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "bin": {
+    "apigee2openapi": "bin/apigee2openapi",
+    "apig2oapi": "bin/apigee2openapi"
+  },
+  "keywords": [
+    "Apigee",
+    "Proxy",
+    "openapi",
+    "2.0",
+    "3.0",
+    "Tool"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "xml2js": "^0.6.2"
+  }
+}

@@ -44,8 +44,8 @@ apigee --help | apigee <resource> --help | apigee <resource> <verb> --help
 
 | Resource | Verbs | Platforms |
 |----------|-------|-----------|
-| `proxy` | list revisions latest deployed stale export download import deploy push undeploy delete delete-revision clean-revisions compare (`delete` refuses while deployed) | all |
-| `sharedflow` | same as `proxy` | all |
+| `proxy` | list revisions latest deployed stale export download import deploy push undeploy delete delete-revision clean-revisions compare openapi (`delete` refuses while deployed) | all |
+| `sharedflow` | same as `proxy` (except `openapi`) | all |
 | `kvm` | list get create delete flush put export import (`--scope env\|org\|proxy:NAME\|company:NAME`; company is Edge/OPDK) | all |
 | `target-server` | list get create update delete | all |
 | `keystore`, `truststore` | list get create delete upload-cert aliases alias-get alias-delete cert csr self-signed (key password from `APIGEE_KEY_PASSWORD`, never an argument) | all |
@@ -115,6 +115,8 @@ apigee proxy delete-revision orders 3-7          # skips deployed revisions
 apigee proxy clean-revisions --all --keep 5 --dry-run
 apigee proxy compare orders 12 14                # diff two revisions
 apigee proxy compare orders 14 --dir ./orders    # revision vs. a local checkout
+apigee proxy openapi orders -e https://api.example.com          # generate OpenAPI 2.0 spec
+apigee proxy openapi orders --oas3 -e https://api.example.com   # generate OpenAPI 3.0.3 spec
 
 # KVMs
 apigee kvm list --scope org
@@ -364,6 +366,11 @@ preserved the same way in `get` and `export`.
 
 ## Tools
 
+* `tools/apig2oapi/` (`bin/apigee2openapi`, alias `bin/apig2oapi`, and `apigee proxy openapi`) —
+  convert an Apigee API proxy bundle (`.zip` or unpacked `apiproxy/` directory, or downloaded directly
+  from Apigee X/hybrid/Edge/OPDK) into an OpenAPI 2.0 (Swagger) or OpenAPI 3.0.3 (`--oas3` /
+  `--openapi 3.0`) JSON specification. Works out of the box with Node.js (`cd tools && npm install`
+  also installs `xml2js` and `node-jose`).
 * `tools/compare_envs.py --org ORG SRC DST` — read-only check that DST has what SRC has:
   the same proxy and shared flow revisions deployed (and each READY, since a deploy can be
   accepted and still fail), the same target servers, and the same KVMs with equal entry

@@ -5,7 +5,7 @@ This table maps each `apigeecli` command group (as of its 1.x docs) to the toolk
 
 | apigeecli group | Toolkit | Notes |
 |---|---|---|
-| `apis`, `sharedflows` | `apigee proxy`, `apigee sharedflow` (list revisions latest deployed stale export download import deploy undeploy delete delete-revision clean-revisions compare) | `apis export` = `proxy export`; `apis fetch` = `proxy download`; `apis trace` = `apigee trace` |
+| `apis`, `sharedflows` | `apigee proxy`, `apigee sharedflow` (list revisions latest deployed stale export download import deploy undeploy delete delete-revision clean-revisions compare; plus `proxy openapi`) | `apis export` = `proxy export`; `apis fetch` = `proxy download`; `apis trace` = `apigee trace`; proxy-to-OpenAPI = `apigee proxy openapi` (`bin/apigee2openapi`) |
 | `apis create` from OpenAPI/GraphQL | not converted | needs an OpenAPI-to-proxy generator; use `apigeecli apis create -f spec.yaml`, then `apigee proxy import` |
 | `apps`, `developers`, `products` | `apigee app`, `developer`, `product`, `credential` | |
 | `appgroups`, `datacollectors`, `datastores`, `references`, `securityprofiles`, `sites`, `endpoints`, `apicategories`, `apidocs` | `apigee appgroup\|datacollector\|datastore\|reference\|securityprofile\|site\|endpoint\|apicategory\|apidoc` (list get create update delete; apicategory/apidoc need `--site`) | X / hybrid only |

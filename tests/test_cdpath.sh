@@ -22,6 +22,12 @@ test_apigee_resolves_symlink_with_cdpath() {
   run bash -c "cd '$T' && CDPATH='$T:$ROOT' ./apigee-link --version"
   assert_status "symlink" 0
   assert_contains "version" "$OUT" "apigee toolkit"
+  if command -v node >/dev/null 2>&1; then
+    ln -s "$ROOT/bin/apig2oapi" "$T/apig2oapi-link"
+    run bash -c "cd '$T' && CDPATH='$T:$ROOT' ./apig2oapi-link --version"
+    assert_status "apig2oapi symlink" 0
+    assert_eq "apig2oapi version" "0.1.10" "$OUT"
+  fi
 }
 
 test_setup_scripts_work_with_cdpath() {

@@ -6,10 +6,12 @@ config/profiles/*.env
 # Command output
 kvm-export/
 env-export/
+api_bundles/
 *.zip
 
 # Tooling
 tools/node_modules/
+tools/apig2oapi/node_modules/
 __pycache__/
 *.pyc
 

@@ -32,8 +32,8 @@ Usage: apigee [global options] <resource> <verb> [options]
 
 Resources and verbs:
   proxy          list revisions latest deployed download import deploy push undeploy
-                 delete-revision clean-revisions compare
-  sharedflow     (same verbs as proxy)
+                 delete-revision clean-revisions compare openapi
+  sharedflow     (same verbs as proxy, except openapi)
   kvm            list get create delete put export import
   target-server  list get create update delete
   keystore       list get
